@@ -69,6 +69,9 @@ spec:
         app: taos
     spec:
       serviceAccountName: taos-controller
+      # A Service named "taos" would otherwise inject TAOS_PORT=tcp://..., which
+      # taOS reads as its listen port.
+      enableServiceLinks: false
       containers:
         - name: controller
           image: ghcr.io/CHANGE-ME/taos:latest
@@ -85,7 +88,7 @@ spec:
             - name: http
               containerPort: 6969
           readinessProbe:
-            httpGet: { path: /, port: http }
+            httpGet: { path: /api/health, port: http }
             initialDelaySeconds: 10
           volumeMounts:
             - name: data

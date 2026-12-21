@@ -44,6 +44,7 @@ class TestCreate:
         assert container["resources"]["limits"] == {
             "memory": "2048Mi", "cpu": "2", "ephemeral-storage": "40Gi",
         }
+        assert container["resources"]["requests"] == {"ephemeral-storage": "1Gi"}
         assert container["env"] == [{"name": "A", "value": "1"}]
         assert pod["spec"]["volumes"] == [{"name": "mount-0", "emptyDir": {}}]
         assert pod["spec"]["automountServiceAccountToken"] is False

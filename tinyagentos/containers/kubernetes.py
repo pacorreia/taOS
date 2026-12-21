@@ -226,11 +226,16 @@ class KubernetesBackend(ContainerBackend):
         }
         if limits:
             container["resources"] = {"limits": limits}
+            if root_size_gib:
+                # A limit alone becomes the request too, and the scheduler would
+                # then demand the whole quota up front.
+                container["resources"]["requests"] = {"ephemeral-storage": "1Gi"}
 
         pod_spec: dict = {
             "restartPolicy": "Always",
             # Agents must not be able to talk to the Kubernetes API.
             "automountServiceAccountToken": False,
+            "enableServiceLinks": False,
             "containers": [container],
             "volumes": volumes,
         }

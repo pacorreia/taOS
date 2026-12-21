@@ -42,4 +42,5 @@ Settings: `TAOS_K8S_NAMESPACE` (defaults to the pod's namespace),
   maintenance (for example moving the agent listener proxy device) is skipped
   because `incus` is absent.
 - The GPU/NPU worker mesh is unchanged and is not run as pods.
-- Verified on k3s v1.31 (single node): create, exec, file push, relay, restart, destroy and logs, run as the least-privilege ServiceAccount in `taos.yaml`. The full controller image and a real agent framework deploy have not been tested yet.
+- Verified on k3s v1.31 (single node): the controller image builds and runs as the Deployment, becomes Ready, and creating an agent through `POST /api/agents/deploy` produces a Running agent pod with the relays started and the deploy steps through proxy attachment completing. This also ran as the least-privilege ServiceAccount.
+- Not verified: traffic from an agent pod to the controller relay, and a real framework install. The test sandbox's kernel blocked all pod-to-pod and ClusterIP traffic (no netfilter modules), so those need a normal cluster. Agent pods also need egress (or a prebuilt `TAOS_K8S_AGENT_IMAGE` containing `socat`) because the relay installs `socat` with apt.

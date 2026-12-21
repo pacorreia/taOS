@@ -19,7 +19,7 @@ RUN pip install --no-cache-dir .
 
 RUN useradd --create-home --uid 10001 taos \
     && mkdir -p /data /run/taos \
-    && chown -R taos:taos /data /run/taos
+    && chown -R taos:taos /data /run/taos /opt/taos
 USER taos
 
 ENV TAOS_DATA_DIR=/data \
