@@ -564,7 +564,7 @@ async def set_container_runtime(request: Request):
     """Set the container runtime preference."""
     body = await request.json()
     runtime = body.get("runtime", "auto")
-    if runtime not in ("auto", "apple", "lxc", "docker", "podman", "native"):
+    if runtime not in ("auto", "apple", "lxc", "docker", "podman", "native", "kubernetes"):
         return JSONResponse({"error": f"Invalid runtime: {runtime}"}, status_code=400)
     config = request.app.state.config
     config.container_runtime = runtime
@@ -586,6 +586,9 @@ async def set_container_runtime(request: Request):
     elif effective == "native":
         from tinyagentos.containers.native import NativeBackend
         set_backend(NativeBackend())
+    elif effective == "kubernetes":
+        from tinyagentos.containers.kubernetes import KubernetesBackend
+        set_backend(KubernetesBackend())
     return {"status": "updated", "runtime": effective}
 
 

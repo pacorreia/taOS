@@ -41,6 +41,17 @@ async def _run(cmd: list[str], timeout: int = 120) -> tuple[int, str]:
 # ``patch("tinyagentos.containers._run")`` correctly intercepts them.
 # ---------------------------------------------------------------------------
 
+def _k8s():
+    """The active KubernetesBackend, or None on every other runtime.
+
+    The module-level API below shells out to incus directly; on Kubernetes it
+    delegates to the backend instead.
+    """
+    from .backend import _active_backend
+    from .kubernetes import KubernetesBackend
+    return _active_backend if isinstance(_active_backend, KubernetesBackend) else None
+
+
 async def _resolve_container_project(name: str) -> str | None:
     """Return the incus project a container lives in, or None if not found.
 
@@ -71,6 +82,8 @@ async def get_container_state(name: str) -> dict | None:
     (binary absent, daemon down, malformed output) so callers can fall back to
     the stored agent state instead of failing.
     """
+    if (k := _k8s()):
+        return await k.get_state(name)
     try:
         code, output = await _run(["incus", "list", "--all-projects", "-f", "json"])
     except (FileNotFoundError, OSError):
@@ -109,6 +122,8 @@ async def container_exists(name: str) -> bool:
     treated as "unknown" and return False so callers can take the safer
     no-container path rather than blocking on cleanup of an orphan config row.
     """
+    if (k := _k8s()):
+        return await k.pod_exists(name)
     return (await _resolve_container_project(name)) is not None
 
 
@@ -152,6 +167,8 @@ async def list_all_taos_containers() -> list[dict]:
     included. Errors (incus absent, daemon down, malformed output) return an
     empty list.
     """
+    if (k := _k8s()):
+        return [{"name": c.name, "project": k.namespace} for c in await k.list_containers(TAOS_CONTAINER_PREFIX)]
     try:
         code, output = await _run(["incus", "list", "--all-projects", "-f", "json"])
     except (FileNotFoundError, OSError):
@@ -197,6 +214,8 @@ async def list_containers(prefix: str = "taos-agent-") -> list[ContainerInfo]:
     Agent containers live in a restricted project (e.g. ``user-999``) on
     multi-user installs, so an ambient-project listing would miss them.
     """
+    if (k := _k8s()):
+        return await k.list_containers(prefix)
     code, output = await _run(["incus", "list", "--all-projects", "-f", "json"])
     if code != 0:
         logger.error(f"incus list failed (exit {code}): {output}")
@@ -296,6 +315,12 @@ async def create_container(
     skipped for a remote create — the host paths do not exist on the worker;
     the agent reaches the controller over the network (Tailscale) instead.
     """
+    if (k := _k8s()):
+        if remote:
+            return {"success": False, "error": "remote deploys are not supported on the kubernetes runtime"}
+        return await k.create_container(
+            name, image, memory_limit, cpu_limit, mounts, env, host_uid, root_size_gib,
+        )
     import asyncio as _asyncio
     # Qualify image + instance name for the target remote. The prefetched base
     # alias lives on the remote, so the image ref is also remote-qualified.
@@ -366,11 +391,15 @@ async def create_container(
 
 async def exec_in_container(name: str, cmd: list[str], timeout: int = 300) -> tuple[int, str]:
     """Execute a command inside a container."""
+    if (k := _k8s()):
+        return await k.exec_in_container(name, cmd, timeout)
     return await _run(["incus", "exec", name, "--"] + cmd, timeout=timeout)
 
 
 async def push_file(name: str, local_path: str, remote_path: str) -> tuple[int, str]:
     """Push a file into a container."""
+    if (k := _k8s()):
+        return await k.push_file(name, local_path, remote_path)
     return await _run(["incus", "file", "push", local_path, f"{name}{remote_path}"])
 
 
@@ -380,12 +409,16 @@ async def start_container(name: str) -> dict:
     On a Frozen (paused) instance ``incus start`` unfreezes it, which is how
     resume is implemented (see incus cmd/incus/action.go).
     """
+    if (k := _k8s()):
+        return await k.start_container(name)
     proj_args = await _project_args(name)
     code, output = await _run(["incus", "start", *proj_args, name])
     return {"success": code == 0, "output": output}
 
 
 async def stop_container(name: str, force: bool = False) -> dict:
+    if (k := _k8s()):
+        return await k.stop_container(name, force)
     proj_args = await _project_args(name)
     cmd = ["incus", "stop", *proj_args, name]
     if force:
@@ -395,6 +428,8 @@ async def stop_container(name: str, force: bool = False) -> dict:
 
 
 async def restart_container(name: str) -> dict:
+    if (k := _k8s()):
+        return await k.restart_container(name)
     proj_args = await _project_args(name)
     code, output = await _run(["incus", "restart", *proj_args, name])
     return {"success": code == 0, "output": output}
@@ -402,6 +437,8 @@ async def restart_container(name: str) -> dict:
 
 async def pause_container(name: str) -> dict:
     """Freeze a running container (``incus pause``) in its own project."""
+    if (k := _k8s()):
+        return {"success": False, "output": "kubernetes pods cannot be paused"}
     proj_args = await _project_args(name)
     code, output = await _run(["incus", "pause", *proj_args, name])
     return {"success": code == 0, "output": output}
@@ -415,6 +452,8 @@ async def destroy_container(name: str) -> dict:
     ambient project is ``default``. Falls back to the ambient project when the
     lookup finds nothing (preserves the original behavior for fresh installs).
     """
+    if (k := _k8s()):
+        return await k.destroy_container(name)
     proj = await _resolve_container_project(name)
     proj_args = ["--project", proj] if proj else []
     await _run(["incus", "stop", *proj_args, name, "--force"])
@@ -428,6 +467,8 @@ async def rename_container(old_name: str, new_name: str) -> dict:
     Container must already be stopped — incus/docker rename refuses to
     rename a running instance.
     """
+    if (k := _k8s()):
+        return await k.rename_container(old_name, new_name)
     code, output = await _run(["incus", "rename", old_name, new_name])
     return {"success": code == 0, "output": output}
 
@@ -449,6 +490,8 @@ async def add_proxy_device(
     when the host service already owns the port (e.g. litellm on 4000)
     so incus does not try to re-bind it on the host side.
     """
+    if (k := _k8s()):
+        return await k.add_proxy_device(name, device_name, listen, connect, bind_mode)
     cmd = [
         "incus", "config", "device", "add", name, device_name, "proxy",
         f"listen={listen}",
@@ -486,6 +529,8 @@ async def add_proxy_device(
 
 async def get_container_logs(name: str, lines: int = 100) -> str:
     """Get recent logs from a container's journal."""
+    if (k := _k8s()):
+        return await k.get_container_logs(name, lines)
     code, output = await exec_in_container(
         name, ["journalctl", "--no-pager", "-n", str(lines)], timeout=30,
     )
@@ -526,6 +571,8 @@ async def snapshot_create(name: str, snapshot_name: str) -> dict:
 
     Returns ``{"success": bool, "output": str}``.
     """
+    if (k := _k8s()):
+        return await k.snapshot_create(name, snapshot_name)
     code, output = await _run(["incus", "snapshot", "create", name, snapshot_name])
     if code != 0 and _is_snapshot_forbidden(output):
         # Find the project named in the error; fall back to resolving it from
@@ -566,6 +613,8 @@ async def snapshot_restore(name: str, snapshot_name: str) -> dict:
 
     Returns ``{"success": bool, "output": str}``.
     """
+    if (k := _k8s()):
+        return await k.snapshot_restore(name, snapshot_name)
     code, output = await _run(["incus", "snapshot", "restore", name, snapshot_name])
     return {"success": code == 0, "output": output}
 
@@ -573,6 +622,8 @@ async def snapshot_restore(name: str, snapshot_name: str) -> dict:
 async def snapshot_list(name: str, *, prefix: str | None = None) -> list[dict]:
     """Return snapshots for the container, newest first. Optionally filter
     by name prefix. Each dict has 'name' and 'created_at'."""
+    if (k := _k8s()):
+        return []
     rc, out = await _run(
         ["incus", "snapshot", "list", name, "--format", "csv"], timeout=30,
     )
@@ -591,6 +642,8 @@ async def snapshot_list(name: str, *, prefix: str | None = None) -> list[dict]:
 
 async def snapshot_delete(name: str, snapshot_name: str) -> None:
     """Delete one snapshot. Best-effort — errors are logged, not raised."""
+    if _k8s():
+        return None
     rc, out = await _run(
         ["incus", "snapshot", "delete", name, snapshot_name], timeout=60,
     )

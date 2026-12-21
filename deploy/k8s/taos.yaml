@@ -1,0 +1,165 @@
+# taOS on Kubernetes: one controller pod (API + web UI), agents as pods that
+# the controller creates on demand. Edit the image, then:
+#   kubectl apply -f deploy/k8s/taos.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: taos
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: taos-controller
+  namespace: taos
+---
+# The controller manages agent pods in its own namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: taos-controller
+  namespace: taos
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create", "delete", "patch"]
+  - apiGroups: [""]
+    resources: ["pods/exec", "pods/log"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: taos-controller
+  namespace: taos
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: taos-controller
+subjects:
+  - kind: ServiceAccount
+    name: taos-controller
+    namespace: taos
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: taos-data
+  namespace: taos
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: taos
+  namespace: taos
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # the data volume is ReadWriteOnce
+  selector:
+    matchLabels:
+      app: taos
+  template:
+    metadata:
+      labels:
+        app: taos
+    spec:
+      serviceAccountName: taos-controller
+      containers:
+        - name: controller
+          image: ghcr.io/CHANGE-ME/taos:latest
+          env:
+            - name: TAOS_K8S_NAMESPACE
+              value: taos
+            # Agent pods reach the controller through this Service.
+            - name: TAOS_K8S_CONTROLLER_HOST
+              value: taos-agents.taos.svc
+            # Uncomment to use a prebuilt agent image instead of debian:bookworm.
+            # - name: TAOS_K8S_AGENT_IMAGE
+            #   value: ghcr.io/CHANGE-ME/taos-agent:latest
+          ports:
+            - name: http
+              containerPort: 6969
+          readinessProbe:
+            httpGet: { path: /, port: http }
+            initialDelaySeconds: 10
+          volumeMounts:
+            - name: data
+              mountPath: /data
+        # The controller's LLM gateway (7838) and agent listener (6972) bind
+        # 127.0.0.1 by design. This sidecar shares the pod network namespace and
+        # republishes them on port + 10000 for agent pods only (see the
+        # NetworkPolicy below).
+        - name: agent-relay
+          image: alpine/socat:1.8.0.1
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              socat TCP-LISTEN:17838,fork,reuseaddr TCP:127.0.0.1:7838 &
+              socat TCP-LISTEN:16972,fork,reuseaddr TCP:127.0.0.1:6972 &
+              wait
+          ports:
+            - name: llm
+              containerPort: 17838
+            - name: controller
+              containerPort: 16972
+          resources:
+            limits: { cpu: 100m, memory: 64Mi }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: taos-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: taos
+  namespace: taos
+spec:
+  selector:
+    app: taos
+  ports:
+    - name: http
+      port: 6969
+      targetPort: http
+---
+# Relay ports for agent pods. Not exposed outside the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: taos-agents
+  namespace: taos
+spec:
+  selector:
+    app: taos
+  ports:
+    - { name: llm, port: 17838, targetPort: llm }
+    - { name: controller, port: 16972, targetPort: controller }
+---
+# Only agent pods may reach the relay ports (they carry the agents' LLM key
+# and controller credentials). Requires a CNI that enforces NetworkPolicy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: taos-relay-from-agents-only
+  namespace: taos
+spec:
+  podSelector:
+    matchLabels:
+      app: taos
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              taos.io/role: agent
+      ports:
+        - { protocol: TCP, port: 17838 }
+        - { protocol: TCP, port: 16972 }
+    # The web UI is reachable from anywhere the Service/Ingress routes.
+    - ports:
+        - { protocol: TCP, port: 6969 }

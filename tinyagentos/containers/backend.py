@@ -230,9 +230,12 @@ def detect_runtime() -> str:
     over every other runtime (Mac .app is a self-contained product).
 
     Otherwise checks for incus, docker, podman in priority order.
-    Returns 'apple', 'lxc', 'docker', 'podman', or 'none'.
+    Returns 'kubernetes', 'apple', 'lxc', 'docker', 'podman', or 'none'.
     """
     available = []
+    # Inside a pod the cluster is the runtime; nothing else on the node is ours.
+    if os.environ.get("KUBERNETES_SERVICE_HOST") and shutil.which("kubectl"):
+        available.append("kubernetes")
     if sys.platform == "darwin" and os.environ.get("TAOS_CONTAINER_BIN"):
         available.append("apple")
     if shutil.which("incus"):
@@ -242,7 +245,9 @@ def detect_runtime() -> str:
     if shutil.which("podman"):
         available.append("podman")
 
-    if "apple" in available:
+    if "kubernetes" in available:
+        selected = "kubernetes"
+    elif "apple" in available:
         selected = "apple"
     elif "lxc" in available:
         selected = "lxc"
@@ -316,6 +321,10 @@ def configure_container_runtime(config: object = None) -> str | None:
     if runtime == "native":
         from tinyagentos.containers.native import NativeBackend
         set_backend(NativeBackend())
+        return runtime
+    if runtime == "kubernetes":
+        from tinyagentos.containers.kubernetes import KubernetesBackend
+        set_backend(KubernetesBackend())
         return runtime
     logger.warning(
         "No container backend detected (Incus / Docker / Podman / Apple / Native). "
