@@ -42,4 +42,4 @@ Settings: `TAOS_K8S_NAMESPACE` (defaults to the pod's namespace),
   maintenance (for example moving the agent listener proxy device) is skipped
   because `incus` is absent.
 - The GPU/NPU worker mesh is unchanged and is not run as pods.
-- Not yet verified against a live cluster; the unit tests mock `kubectl`.
+- Verified on k3s v1.31 (single node): create, exec, file push, relay, restart, destroy and logs, run as the least-privilege ServiceAccount in `taos.yaml`. The full controller image and a real agent framework deploy have not been tested yet.

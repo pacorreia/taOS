@@ -390,7 +390,7 @@ class KubernetesBackend(ContainerBackend):
         )
         script = (
             "command -v socat >/dev/null 2>&1 || "
-            "(apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq socat) "
+            "(timeout 150 sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq socat') "
             ">/dev/null 2>&1; "
             f"nohup socat TCP-LISTEN:{listen_port},bind={listen_host},fork,reuseaddr "
             f"TCP:{shlex.quote(target_host)}:{connect_port} >/dev/null 2>&1 & "
